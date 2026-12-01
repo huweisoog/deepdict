@@ -194,6 +194,7 @@ class DeepDictApp(QObject):
 
         self.bubble = ui.Bubble()
         self.bubble.clicked.connect(self._on_bubble_clicked)
+        self.bubble.speak_clicked.connect(self._on_bubble_speak_clicked)
 
         self._build_tray()
 
@@ -436,6 +437,17 @@ class DeepDictApp(QObject):
     def _on_selection_ready(self, sel, purpose: str, token: int) -> None:
         if token != self._sel:
             return
+        if purpose == "bubble_speak":
+            if not sel.text:
+                self.tray.showMessage(
+                    APP_TITLE,
+                    "没有取到选中文字，无法朗读。",
+                    QSystemTrayIcon.Information,
+                    2000,
+                )
+                return
+            self._on_speak(sel.text)
+            return
         if not sel.text:
             self.tray.showMessage(
                 APP_TITLE,
@@ -578,6 +590,13 @@ class DeepDictApp(QObject):
         x = pos.x() + self.bubble.width() + 2
         y = pos.y() - 6
         self._start_translation(text, "划词", "", x, y)
+
+    def _on_bubble_speak_clicked(self, text: str) -> None:
+        self._bubble_seq += 1
+        if not text:
+            self.translate_selection(purpose="bubble_speak")
+            return
+        self._on_speak(text)
 
     # ------------------------------------------------------------------ 翻译
     def _stream_current_messages(self, token: int) -> None:

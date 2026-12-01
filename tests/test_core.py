@@ -117,6 +117,13 @@ class TextTests(unittest.TestCase):
         self.assertEqual(tts.choose_voice("你好世界"), tts.VOICE_CHINESE)
         self.assertEqual(tts.prepare_tts_text("  hello\n  world  "), "hello world")
 
+    def test_bubble_has_translate_and_speak_zones(self):
+        from PyQt5.QtCore import QPoint
+        from deepdict import ui
+
+        self.assertEqual(ui.Bubble._zone_at(ui.Bubble, QPoint(40, 20)), "translate")
+        self.assertEqual(ui.Bubble._zone_at(ui.Bubble, QPoint(116, 20)), "speak")
+
 
 class MarkdownTests(unittest.TestCase):
     def test_bold_and_list(self):

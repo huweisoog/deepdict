@@ -16,6 +16,7 @@ else:
 from PyQt5.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt5.QtGui import (
     QColor,
+    QCursor,
     QDesktopServices,
     QFont,
     QGuiApplication,
@@ -222,9 +223,16 @@ def speaker_icon(state: str = "idle", size: int = 18) -> QIcon:
 
 
 class Bubble(QWidget):
-    """选中文字后出现在光标旁的蓝色悬浮胶囊按钮（支持点击翻译与直接拖动移位）。"""
+    """选中文字后出现在光标旁的蓝色悬浮胶囊（左半翻译、右半直接朗读，支持拖动移位）。"""
 
     clicked = pyqtSignal(str)
+    speak_clicked = pyqtSignal(str)
+
+    _PILL_X = 8
+    _PILL_Y = 6
+    _PILL_W = 132
+    _PILL_H = 34
+    _SPLIT_X = 96  # 左：翻译（8..96），右：直接朗读（96..140）
 
     def __init__(self) -> None:
         super().__init__(
@@ -234,21 +242,26 @@ class Bubble(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setFocusPolicy(Qt.NoFocus)
-        # 四周预留 8px 透明阴影边距，胶囊本体 96×34
-        self.setFixedSize(112, 50)
+        self.setMouseTracking(True)
+        # 四周预留透明阴影边距，胶囊本体 132×34
+        self.setFixedSize(148, 50)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("点击翻译选中内容（可按住拖动位置）")
+        self.setToolTip("左：翻译选中内容  |  右：直接朗读（可按住拖动）")
         self._text = ""
-        self._hover = False
-        self._pressed = False
+        self._hover_zone = ""      # "" | "translate" | "speak"
+        self._pressed_zone = ""
         self._press_global: QPoint | None = None
         self._drag_origin: QPoint | None = None
         self._dragging = False
+        self._speak_px = speaker_pixmap("idle", 16, color="#ffffff")
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.hide)
         if plat.IS_WINDOWS:
             plat.set_window_noactivate(int(self.winId()))
+
+    def _zone_at(self, pos: QPoint) -> str:
+        return "speak" if pos.x() >= self._SPLIT_X else "translate"
 
     def nativeEvent(self, event_type, message):  # noqa: N802
         if plat.IS_WINDOWS and w32 is not None and wintypes is not None and event_type == b"windows_generic_MSG":
@@ -264,67 +277,86 @@ class Bubble(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
 
-        # 柔和多层外阴影，避免生硬边缘
+        px, py, pw, ph = self._PILL_X, self._PILL_Y, self._PILL_W, self._PILL_H
+        radius = ph / 2.0
+
+        # 柔和多层外阴影
         for dy, spread, alpha in ((4, 3, 22), (2, 1, 34)):
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(37, 99, 235, alpha))
-            painter.drawRoundedRect(8 - spread, 6 + dy - spread, 96 + spread * 2, 34 + spread * 2, 17 + spread, 17 + spread)
+            painter.drawRoundedRect(
+                QRectF(px - spread, py + dy - spread, pw + spread * 2, ph + spread * 2),
+                radius + spread,
+                radius + spread,
+            )
+
+        pill_rect = QRectF(px, py, pw, ph)
+        pill_path = QPainterPath()
+        pill_path.addRoundedRect(pill_rect, radius, radius)
 
         # 宝石蓝渐变胶囊本体
-        pill = (8, 6, 96, 34)
-        gradient = QLinearGradient(8, 6, 104, 40)
-        if self._pressed:
-            gradient.setColorAt(0.0, QColor("#2563eb"))
-            gradient.setColorAt(1.0, QColor("#1d4ed8"))
-        elif self._hover:
-            gradient.setColorAt(0.0, QColor("#4f8ff9"))
-            gradient.setColorAt(1.0, QColor("#2563eb"))
-        else:
-            gradient.setColorAt(0.0, QColor("#3b82f6"))
-            gradient.setColorAt(1.0, QColor("#2563eb"))
+        gradient = QLinearGradient(px, py, px + pw, py + ph)
+        gradient.setColorAt(0.0, QColor("#3b82f6"))
+        gradient.setColorAt(1.0, QColor("#2563eb"))
+        painter.fillPath(pill_path, gradient)
 
-        painter.setBrush(gradient)
-        painter.setPen(QColor(255, 255, 255, 90))
-        painter.drawRoundedRect(*pill, 17, 17)
+        # 分区悬停 / 按下高亮（裁切在胶囊内部）
+        painter.save()
+        painter.setClipPath(pill_path)
+        active_zone = self._pressed_zone or self._hover_zone
+        if active_zone:
+            highlight = QColor(0, 0, 0, 34) if self._pressed_zone else QColor(255, 255, 255, 34)
+            if active_zone == "translate":
+                painter.fillRect(QRectF(px, py, self._SPLIT_X - px, ph), highlight)
+            else:
+                painter.fillRect(QRectF(self._SPLIT_X, py, px + pw - self._SPLIT_X, ph), highlight)
+        painter.restore()
+
+        # 胶囊细腻描边
+        painter.setPen(QColor(255, 255, 255, 95))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(pill_path)
 
         # 左侧白色圆形徽章「译」
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(255, 255, 255, 240))
-        painter.drawEllipse(14, 12, 22, 22)
+        painter.setBrush(QColor(255, 255, 255, 242))
+        painter.drawEllipse(px + 6, py + 6, 22, 22)
 
         badge_font = QFont("Microsoft YaHei UI")
         badge_font.setPixelSize(12)
         badge_font.setBold(True)
         painter.setFont(badge_font)
         painter.setPen(QColor("#2563eb"))
-        painter.drawText(14, 12, 22, 22, Qt.AlignCenter, "译")
+        painter.drawText(px + 6, py + 6, 22, 22, Qt.AlignCenter, "译")
 
-        # 右侧「翻译」文案
+        # 中间「翻译」文案
         label_font = QFont("Microsoft YaHei UI")
         label_font.setPixelSize(13)
         label_font.setBold(True)
         painter.setFont(label_font)
         painter.setPen(QColor("#ffffff"))
-        painter.drawText(40, 6, 48, 34, Qt.AlignCenter, "翻译")
+        painter.drawText(px + 32, py, 50, ph, Qt.AlignCenter, "翻译")
 
-        # 最右侧极细拖拽圆点提示（方便直观知道可拖）
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(255, 255, 255, 130))
-        for dx in (89, 93):
-            for dy in (18, 22, 26):
-                painter.drawEllipse(dx, dy, 2, 2)
+        # 分隔竖线
+        painter.setPen(QPen(QColor(255, 255, 255, 85), 1.0))
+        painter.drawLine(self._SPLIT_X, py + 8, self._SPLIT_X, py + ph - 8)
+
+        # 右侧高对比度白色矢量小喇叭
+        icon_x = self._SPLIT_X + int((px + pw - self._SPLIT_X - 16) / 2) - 1
+        icon_y = py + int((ph - 16) / 2)
+        painter.drawPixmap(icon_x, icon_y, self._speak_px)
 
     def enterEvent(self, event) -> None:  # noqa: N802
-        self._hover = True
+        self._hover_zone = self._zone_at(self.mapFromGlobal(QCursor.pos()))
         self.update()
 
     def leaveEvent(self, event) -> None:  # noqa: N802
-        self._hover = False
+        self._hover_zone = ""
         self.update()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.LeftButton:
-            self._pressed = True
+            self._pressed_zone = self._zone_at(event.pos())
             self._dragging = False
             self._press_global = event.globalPos()
             self._drag_origin = self.pos()
@@ -339,11 +371,22 @@ class Bubble(QWidget):
                 self.setCursor(Qt.ClosedHandCursor)
             if self._dragging:
                 self.move(self._drag_origin + delta)
+            return
+        zone = self._zone_at(event.pos())
+        if zone != self._hover_zone:
+            self._hover_zone = zone
+            self.setToolTip(
+                "直接朗读选中内容（不翻译、不耗额度，可按住拖动）"
+                if zone == "speak"
+                else "点击翻译选中内容（可按住拖动位置）"
+            )
+            self.update()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.LeftButton:
             was_dragging = self._dragging
-            self._pressed = False
+            zone = self._pressed_zone or self._zone_at(event.pos())
+            self._pressed_zone = ""
             self._dragging = False
             self._press_global = None
             self._drag_origin = None
@@ -354,11 +397,15 @@ class Bubble(QWidget):
                 return
             text = self._text
             self.hide()
-            self.clicked.emit(text)
+            if zone == "speak":
+                self.speak_clicked.emit(text)
+            else:
+                self.clicked.emit(text)
 
     def show_for(self, text: str, x: int, y: int, duration_ms: int = 3500) -> None:
         self._text = text
-        self._pressed = False
+        self._hover_zone = ""
+        self._pressed_zone = ""
         self._dragging = False
         screen = QGuiApplication.screenAt(QPoint(x, y)) or QGuiApplication.primaryScreen()
         area = screen.availableGeometry()
