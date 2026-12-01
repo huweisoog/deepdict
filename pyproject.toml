@@ -27,6 +27,7 @@ classifiers = [
 dependencies = [
     "PyQt5>=5.15",
     "requests>=2.28",
+    "edge-tts>=6.1",
     'pywin32>=306; sys_platform == "win32"',
     'comtypes>=1.4; sys_platform == "win32"',
     'uiautomation>=2.0; sys_platform == "win32"',

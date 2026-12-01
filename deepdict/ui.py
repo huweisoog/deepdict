@@ -303,10 +303,12 @@ class Bubble(QWidget):
 
 
 class PopupWindow(QWidget):
-    """结果卡片：原文 + 流式回答 + 多轮追问。"""
+    """结果卡片：原文 + 语音朗读 + 流式回答 + 多轮追问。"""
 
     regenerate_requested = pyqtSignal(str)
     followup_requested = pyqtSignal(str)
+    speak_requested = pyqtSignal(str)
+    stop_speak_requested = pyqtSignal()
     settings_requested = pyqtSignal()
 
     def __init__(self, cfg: dict) -> None:
@@ -326,6 +328,7 @@ class PopupWindow(QWidget):
         self._user_moved = False
         self._model = str(cfg.get("model") or "deepseek-chat")
         self._stopped = False
+        self._tts_state = "idle"
         self._anchor: tuple[int, int] | None = None
 
         outer = QVBoxLayout(self)
@@ -385,12 +388,22 @@ class PopupWindow(QWidget):
         inner.setSpacing(8)
         card_layout.addLayout(inner, 1)
 
+        orig_row = QHBoxLayout()
+        orig_row.setSpacing(6)
         self.original = QLabel()
         self.original.setObjectName("orig")
         self.original.setWordWrap(True)
         self.original.setMaximumHeight(64)
         self.original.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        inner.addWidget(self.original)
+        self.speak_btn = QToolButton()
+        self.speak_btn.setText("🔊")
+        self.speak_btn.setFixedSize(30, 30)
+        self.speak_btn.setCursor(Qt.PointingHandCursor)
+        self.speak_btn.setToolTip("朗读原文（自动识别韩文/英文，点击停止）")
+        self.speak_btn.clicked.connect(self._toggle_speak)
+        orig_row.addWidget(self.original, 1)
+        orig_row.addWidget(self.speak_btn, 0, Qt.AlignTop)
+        inner.addLayout(orig_row)
 
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
@@ -464,6 +477,7 @@ class PopupWindow(QWidget):
         self.status.setText(f"{self._model} · 请求中…")
         self.progress.show()
         self.copy_btn.setText("复制")
+        self.set_tts_state("idle")
         self.followup_edit.clear()
         self.followup_btn.setEnabled(False)
         self._render("<p style='color:#64748b'>正在请求 DeepSeek…</p>")
@@ -641,8 +655,36 @@ class PopupWindow(QWidget):
         self._pinned = checked
         self.pin_btn.setText("已钉住" if checked else "钉住")
 
+    def set_tts_state(self, state: str, error: str = "") -> None:
+        self._tts_state = state
+        if state == "loading":
+            self.speak_btn.setText("…")
+            self.speak_btn.setToolTip("正在合成语音，点击取消")
+        elif state == "playing":
+            self.speak_btn.setText("⏹")
+            self.speak_btn.setToolTip("正在朗读，点击停止")
+        else:
+            self.speak_btn.setText("🔊")
+            self.speak_btn.setToolTip("朗读原文（自动识别韩文/英文，点击停止）")
+            if state == "error" and error:
+                self.status.setText(error[:42])
+
+    def _toggle_speak(self) -> None:
+        if self._tts_state in ("loading", "playing"):
+            self.stop_speak_requested.emit()
+            return
+        text = self.original.toolTip().strip()
+        if text:
+            self.speak_requested.emit(text)
+
     def _close(self) -> None:
+        self.stop_speak_requested.emit()
         self.hide()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        if self._tts_state in ("loading", "playing"):
+            self.stop_speak_requested.emit()
+        super().hideEvent(event)
 
     def _copy_answer(self) -> None:
         text = self._answer or self.original.toolTip()

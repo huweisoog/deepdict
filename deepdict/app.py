@@ -33,6 +33,7 @@ from . import APP_NAME, APP_TITLE, __version__, ai
 from . import capture as cap
 from . import config as cfgmod
 from . import platform_util as plat
+from . import tts as ttsmod
 from . import ui
 
 if plat.IS_WINDOWS:
@@ -106,6 +107,7 @@ class Bridge(QObject):
     reasoning = pyqtSignal(int)
     done = pyqtSignal(int, float)
     failed = pyqtSignal(str, int)
+    tts_state = pyqtSignal(str, str)                 # state, error
     hotkey_triggered = pyqtSignal(int)               # hotkey_id
     mouse_release = pyqtSignal(int, int, int)        # x, y, kind
     dismiss_popup = pyqtSignal(int, int)             # x, y
@@ -184,7 +186,11 @@ class DeepDictApp(QObject):
         self.popup = ui.PopupWindow(self.cfg)
         self.popup.regenerate_requested.connect(self._on_regenerate)
         self.popup.followup_requested.connect(self._on_followup)
+        self.popup.speak_requested.connect(self._on_speak)
+        self.popup.stop_speak_requested.connect(self._on_stop_speak)
         self.popup.settings_requested.connect(self.open_settings)
+
+        self.tts = ttsmod.TTSPlayer()
 
         self.bubble = ui.Bubble()
         self.bubble.clicked.connect(self._on_bubble_clicked)
@@ -197,6 +203,7 @@ class DeepDictApp(QObject):
         self.bridge.reasoning.connect(self._on_reasoning)
         self.bridge.done.connect(self._on_done)
         self.bridge.failed.connect(self._on_failed)
+        self.bridge.tts_state.connect(self._on_tts_state)
         self.bridge.hotkey_triggered.connect(self._on_hotkey)
         self.bridge.mouse_release.connect(self._on_mouse_release)
         self.bridge.dismiss_popup.connect(self._on_dismiss_popup)
@@ -590,6 +597,7 @@ class DeepDictApp(QObject):
         token = self._gen
         if self._stop_event is not None:
             self._stop_event.set()
+        self.tts.stop()
         self._stop_event = threading.Event()
         self._messages = ai.build_messages(text, self.cfg, title)
         self._current_reply = ""
@@ -652,6 +660,16 @@ class DeepDictApp(QObject):
             self._messages.pop()
         self.popup.fail(message)
 
+    def _on_speak(self, text: str) -> None:
+        self.tts.speak(text, on_state=lambda state, err: self.bridge.tts_state.emit(state, err))
+
+    def _on_stop_speak(self) -> None:
+        self.tts.stop()
+        self.popup.set_tts_state("idle")
+
+    def _on_tts_state(self, state: str, error: str) -> None:
+        self.popup.set_tts_state(state, error)
+
     # ------------------------------------------------------------------ 输入框 / 设置
     def show_input(self) -> None:
         if self._input_open:
@@ -708,6 +726,7 @@ class DeepDictApp(QObject):
     # ------------------------------------------------------------------ 退出
     def quit(self) -> None:
         try:
+            self.tts.cleanup()
             if plat.IS_WINDOWS and w32 is not None:
                 if self._raw_mouse_registered:
                     w32.unregister_raw_mouse()

@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deepdict import ai, capture, config, macutil  # noqa: E402
+from deepdict import ai, capture, config, macutil, tts  # noqa: E402
 from deepdict.markdown_view import render_markdown  # noqa: E402
 
 if sys.platform == "win32":
@@ -108,6 +108,14 @@ class TextTests(unittest.TestCase):
             self.assertTrue(capture._wait_clipboard_settled(10, wait_timeout=0.5, settle_ms=0.04))
         finally:
             platform_util.clipboard_sequence = old
+
+    def test_tts_voice_auto_detection(self):
+        self.assertEqual(tts.choose_voice("안녕하세요"), tts.VOICE_KOREAN)
+        self.assertEqual(tts.choose_voice("Python에서 감사합니다"), tts.VOICE_KOREAN)
+        self.assertEqual(tts.choose_voice("Serendipity"), tts.VOICE_ENGLISH)
+        self.assertEqual(tts.choose_voice("こんにちは"), tts.VOICE_JAPANESE)
+        self.assertEqual(tts.choose_voice("你好世界"), tts.VOICE_CHINESE)
+        self.assertEqual(tts.prepare_tts_text("  hello\n  world  "), "hello world")
 
 
 class MarkdownTests(unittest.TestCase):
