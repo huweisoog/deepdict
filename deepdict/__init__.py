@@ -10,6 +10,6 @@ if _sys.platform == "win32" and "PyQt5" not in _sys.modules:
     except Exception:
         pass
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 APP_NAME = "DeepDict"
 APP_TITLE = "DeepDict 划词助手"

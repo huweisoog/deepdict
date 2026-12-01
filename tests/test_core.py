@@ -185,6 +185,15 @@ class TextTests(unittest.TestCase):
             "Maybe you're learning that language, don't stop.",
         )
 
+    def test_updater_helpers(self):
+        from deepdict import updater
+
+        self.assertTrue(updater.ARCHIVE_URL.startswith("https://github.com/"))
+        py = updater._python_for_pip()
+        self.assertTrue(bool(py))
+        if sys.platform == "win32":
+            self.assertNotEqual(Path(py).name.lower(), "pythonw.exe")
+
 
 class MarkdownTests(unittest.TestCase):
     def test_bold_and_list(self):

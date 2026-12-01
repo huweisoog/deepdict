@@ -83,6 +83,7 @@ bash ./scripts/install.sh .
 
 ```bash
 deepdict               # 启动 DeepDict（首次运行自动弹出设置框填 API Key）
+deepdict --update      # 从 GitHub 一键更新到最新版本（也可在「设置」里点按钮更新）
 deepdict --demo        # 演示模式（无需 API Key，直接体验翻译卡片与追问界面）
 deepdict --selftest    # 环境自检（检查依赖、剪贴板、热键与权限状态）
 deepdict --install-app # macOS：在「应用程序」目录创建/更新 DeepDict.app 图标

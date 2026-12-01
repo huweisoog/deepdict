@@ -57,6 +57,7 @@ from PyQt5.QtWidgets import (
 from . import ai
 from . import config as cfgmod
 from . import platform_util as plat
+from . import updater
 from .markdown_view import document_html, render_markdown
 
 if plat.IS_WINDOWS:
@@ -987,6 +988,14 @@ class _ConnectionTest(QThread):
         self.finished_ok.emit(ok, message)
 
 
+class _UpdateWorker(QThread):
+    finished_ok = pyqtSignal(bool, str)
+
+    def run(self) -> None:
+        ok, message = updater.perform_update()
+        self.finished_ok.emit(ok, message)
+
+
 class SettingsDialog(QDialog):
     def __init__(self, cfg: dict, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -996,6 +1005,7 @@ class SettingsDialog(QDialog):
         self.setMinimumWidth(520)
         self.cfg = dict(cfg)
         self._worker: _ConnectionTest | None = None
+        self._update_worker: _UpdateWorker | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 14, 18, 14)
@@ -1081,10 +1091,14 @@ class SettingsDialog(QDialog):
         row = QHBoxLayout()
         self.test_btn = QPushButton("测试连接")
         self.test_btn.clicked.connect(self._test)
+        self.update_btn = QPushButton("更新到最新版")
+        self.update_btn.setToolTip("从 GitHub 拉取最新代码与依赖（平时不自动联网）")
+        self.update_btn.clicked.connect(self._update)
         self.test_label = QLabel("")
         self.test_label.setObjectName("hint")
         self.test_label.setWordWrap(True)
         row.addWidget(self.test_btn)
+        row.addWidget(self.update_btn)
         row.addWidget(self.test_label, 1)
         layout.addLayout(row)
 
@@ -1137,6 +1151,18 @@ class SettingsDialog(QDialog):
         self.test_btn.setEnabled(True)
         color = "#16a34a" if ok else DANGER
         self.test_label.setText(f"<span style='color:{color}'>{message}</span>")
+
+    def _update(self) -> None:
+        self.update_btn.setEnabled(False)
+        self.test_label.setText("正在从 GitHub 更新…")
+        self._update_worker = _UpdateWorker()
+        self._update_worker.finished_ok.connect(self._update_done)
+        self._update_worker.start()
+
+    def _update_done(self, ok: bool, message: str) -> None:
+        self.update_btn.setEnabled(True)
+        color = "#16a34a" if ok else DANGER
+        self.test_label.setText(f"<span style='color:{color}'>{html.escape(message)}</span>")
 
     def _save(self) -> None:
         data = self._current()

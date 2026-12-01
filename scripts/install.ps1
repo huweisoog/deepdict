@@ -69,6 +69,7 @@ if "%~1"=="-h" goto cli
 if "%~1"=="--version" goto cli
 if "%~1"=="-V" goto cli
 if "%~1"=="--selftest" goto cli
+if "%~1"=="--update" goto cli
 start "" "$VenvPythonW" -m deepdict %*
 exit /b 0
 :cli

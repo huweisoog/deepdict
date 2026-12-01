@@ -973,6 +973,7 @@ def _print_help() -> None:
         "  -h, --help             显示此帮助信息\n"
         "  -V, --version          显示版本号\n"
         "  --selftest             运行环境自检（不打开窗口）\n"
+        "  --update               从 GitHub 更新到最新版本\n"
         "  --demo                 演示模式（不调用真实接口）\n"
         "  --install-app          创建/更新 macOS 应用程序图标（DeepDict.app）\n"
         "  --config-dir=<路径>    指定配置文件目录\n"
@@ -998,6 +999,13 @@ def main(argv: list[str] | None = None) -> int:
         app_path = macutil.install_app_bundle(version=__version__)
         print(f"已创建 macOS 应用图标：{app_path}")
         return 0
+    if "--update" in argv:
+        from .updater import perform_update
+
+        print("正在从 GitHub 更新 DeepDict…", flush=True)
+        ok, message = perform_update()
+        print(message)
+        return 0 if ok else 1
     if "--selftest" in argv:
         from .selftest import run_selftest
 
