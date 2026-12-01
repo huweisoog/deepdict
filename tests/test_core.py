@@ -177,6 +177,9 @@ class TextTests(unittest.TestCase):
         ]
         self.assertEqual(ocr.select_words_for_region(words, (150, 62, 150, 62), is_double_click=True), "polyglots")
         self.assertEqual(ocr.select_words_for_region(words, (32, 60, 205, 64), is_double_click=False), "lot of polyglots")
+        split = ocr.split_line_to_words([[0, 50], [210, 50], [210, 76], [0, 76]], "a lot of polyglots is", 0)
+        self.assertEqual([w.text for w in split], ["a", "lot", "of", "polyglots", "is"])
+        self.assertGreater(split[3].x, split[2].x)
 
 
 class MarkdownTests(unittest.TestCase):

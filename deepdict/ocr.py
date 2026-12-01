@@ -1,8 +1,8 @@
-"""跨平台离线 OCR 兜底：当 PDF 禁止复制或为扫描图片时，自动识别选中区域文字。
+"""跨平台离线 OCR 兜底：优先使用 RapidOCR（PaddleOCR ONNX），缺失时回退系统内置 OCR。
 
-- Windows：调用系统内置 Windows.Media.Ocr（零第三方依赖、离线免费、不消耗 DeepSeek 额度）
-- macOS：调用系统内置 Apple Vision 框架（支持英/中/韩离线识别）
-- 预处理：自动去除蓝色选区高亮底色与选区外框线并 2 倍放大，大幅提升 Adobe PDF 高亮文字识别率
+- 主引擎：rapidocr-onnxruntime（Windows / macOS 通用，离线免费，中英识别精度高，不消耗 DeepSeek 额度）
+- 备用引擎：Windows 内置 Windows.Media.Ocr / macOS 内置 Vision 框架
+- 预处理：仅洗白蓝色/彩色选区高亮底色，完整保留字体抗锯齿灰度，兼顾精度与速度
 """
 
 from __future__ import annotations
@@ -12,11 +12,16 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QImage
+
+_RAPID_LOCK = threading.Lock()
+_RAPID_ENGINE = None
+_RAPID_UNAVAILABLE = False
 
 _WIN_OCR_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
@@ -164,8 +169,143 @@ class OcrWord:
         return self.y + self.h
 
 
+def _char_weight(ch: str) -> float:
+    code = ord(ch)
+    if ch == " ":
+        return 0.45
+    if (0x4E00 <= code <= 0x9FFF) or (0xAC00 <= code <= 0xD7A3) or (0x3040 <= code <= 0x30FF):
+        return 1.85
+    if ch in "ilI1.,;:!|'\"`":
+        return 0.55
+    return 1.0
+
+
+def split_line_to_words(
+    box: list[list[float]],
+    text: str,
+    line_idx: int,
+) -> list[OcrWord]:
+    """把 RapidOCR 返回的整行文本框按字符视觉宽度比例切分为词级 OcrWord，支持精准点词与局部拖选。"""
+    cleaned = (text or "").strip()
+    if not cleaned or not box:
+        return []
+    xs = [float(pt[0]) for pt in box]
+    ys = [float(pt[1]) for pt in box]
+    x0, x1 = min(xs), max(xs)
+    y0, y1 = min(ys), max(ys)
+    width = max(1.0, x1 - x0)
+    height = max(1.0, y1 - y0)
+
+    tokens = cleaned.split()
+    if len(tokens) <= 1:
+        return [OcrWord(text=cleaned, x=x0, y=y0, w=width, h=height, line=line_idx)]
+
+    total_w = sum(_char_weight(ch) for ch in cleaned) or 1.0
+    words: list[OcrWord] = []
+    cursor = 0
+    for token in tokens:
+        idx = cleaned.find(token, cursor)
+        if idx < 0:
+            idx = cursor
+        prefix_w = sum(_char_weight(ch) for ch in cleaned[:idx])
+        tok_w = sum(_char_weight(ch) for ch in token)
+        wx = x0 + width * (prefix_w / total_w)
+        ww = max(4.0, width * (tok_w / total_w))
+        words.append(OcrWord(text=token, x=wx, y=y0, w=ww, h=height, line=line_idx))
+        cursor = idx + len(token)
+    return words
+
+
+def _get_rapid_engine():
+    global _RAPID_ENGINE, _RAPID_UNAVAILABLE
+    if _RAPID_ENGINE is not None:
+        return _RAPID_ENGINE
+    if _RAPID_UNAVAILABLE:
+        return None
+    with _RAPID_LOCK:
+        if _RAPID_ENGINE is not None:
+            return _RAPID_ENGINE
+        if _RAPID_UNAVAILABLE:
+            return None
+        if sys.platform == "win32" and "onnxruntime" not in sys.modules and "PyQt5" in sys.modules:
+            _RAPID_UNAVAILABLE = True
+            return None
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+
+            _RAPID_ENGINE = RapidOCR(use_cls=False)
+            return _RAPID_ENGINE
+        except Exception:
+            _RAPID_UNAVAILABLE = True
+            return None
+
+
+def _qimage_to_clean_rgb_array(image: QImage):
+    """把 QImage 转为去蓝底高亮、保留平滑抗锯齿灰度的 RGB numpy 数组，供 RapidOCR 直接推理。"""
+    import numpy as np
+
+    src = image.convertToFormat(QImage.Format_RGB32)
+    w, h = src.width(), src.height()
+    if w <= 0 or h <= 0:
+        return None, 1.0, 1.0
+
+    bpl = src.bytesPerLine()
+    raw = src.constBits().asstring(bpl * h)
+    buf = np.frombuffer(raw, dtype=np.uint8).reshape((h, bpl // 4, 4))[:, :w, :]
+    b = buf[:, :, 0].astype(np.int16)
+    g = buf[:, :, 1].astype(np.int16)
+    r = buf[:, :, 2].astype(np.int16)
+
+    gray = (r * 3 + g * 6 + b) // 10
+    border = np.concatenate([gray[0, :], gray[-1, :]])
+    is_light_bg = int(np.median(border)) >= 120
+
+    if is_light_bg:
+        # 仅洗白蓝色/彩色选区高亮背景与浅蓝灰框，完整保留黑色与抗锯齿灰度文字笔画
+        blue_highlight = (b - r > 12) & (gray > 80)
+        warm_highlight = (r - b > 24) & (gray > 145)
+        out = np.where(blue_highlight | warm_highlight, 255, gray).astype(np.uint8)
+    else:
+        out = (255 - gray).astype(np.uint8)
+
+    rgb = np.stack([out, out, out], axis=-1)
+    # 极小截屏区域适度放大，提高小字号 PDF 识别率
+    scale = 2.0 if h < 140 else 1.5 if h < 220 else 1.0
+    if scale > 1.0:
+        try:
+            import cv2
+
+            new_w = max(1, int(round(w * scale)))
+            new_h = max(1, int(round(h * scale)))
+            rgb = cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
+        except Exception:
+            scale = 1.0
+    return rgb, float(rgb.shape[1]), float(rgb.shape[0])
+
+
+def _run_rapid_ocr(image: QImage) -> tuple[list[OcrWord], float, float] | None:
+    engine = _get_rapid_engine()
+    if engine is None:
+        return None
+    try:
+        rgb, img_w, img_h = _qimage_to_clean_rgb_array(image)
+        if rgb is None:
+            return None
+        result, _ = engine(rgb)
+    except Exception:
+        return None
+
+    words: list[OcrWord] = []
+    for line_idx, item in enumerate(result or []):
+        if not item or len(item) < 2:
+            continue
+        box, text = item[0], item[1]
+        words.extend(split_line_to_words(box, str(text), line_idx))
+    return words, img_w, img_h
+
+
 def preprocess_for_ocr(image: QImage, scale: int = 2) -> QImage:
-    """去除蓝色选区高亮底色和边框线，增强黑白文字对比度并放大，便于 OCR 准确识别。"""
+    """系统内置 OCR 回退用的图像预处理：去除蓝色选区高亮底色与外框并放大。"""
     src = image.convertToFormat(QImage.Format_RGB32)
     w, h = src.width(), src.height()
     if w <= 0 or h <= 0:
@@ -174,7 +314,6 @@ def preprocess_for_ocr(image: QImage, scale: int = 2) -> QImage:
     bpl = src.bytesPerLine()
     raw = src.constBits().asstring(bpl * h)
 
-    # 采样边缘像素判断是浅底黑字还是深底白字
     samples: list[int] = []
     step_x = max(1, w // 12)
     for y in (0, max(0, h - 1)):
@@ -194,10 +333,8 @@ def preprocess_for_ocr(image: QImage, scale: int = 2) -> QImage:
             s = src_row + x * 4
             b, g, r = raw[s], raw[s + 1], raw[s + 2]
             if is_light_bg:
-                # 浅底文档：仅保留深色文字墨迹，同时滤除蓝色高亮背景与灰色外框
                 ink = max(r, g, b) < 92 and not (b > r + 18 and max(r, g, b) > 70)
             else:
-                # 深底文档：亮色文字反转为白底黑字
                 ink = min(r, g, b) > 150
             val = 0 if ink else 255
             d = dst_row + x * 4
@@ -307,7 +444,6 @@ def select_words_for_region(
 
     if is_double_click:
         px, py = (left + right) * 0.5, (top + bottom) * 0.5
-        # 优先命中包含点击点的单词
         hits = [
             w
             for w in words
@@ -316,13 +452,11 @@ def select_words_for_region(
         if hits:
             best = min(hits, key=lambda w: (w.cx - px) ** 2 + (w.cy - py) ** 2)
             return best.text.strip(".,;:!?()[]{}\"'") or best.text
-        # 次选距离点击点最近的单词（限制在合理范围内避免误取远处的词）
         nearest = min(words, key=lambda w: ((w.cx - px) * 0.5) ** 2 + ((w.cy - py) * 1.6) ** 2)
         if abs(nearest.cy - py) <= max(44.0, nearest.h * 1.4) and abs(nearest.cx - px) <= max(90.0, nearest.w):
             return nearest.text.strip(".,;:!?()[]{}\"'") or nearest.text
         return ""
 
-    # 拖选：区分单行拖选与多行拖选
     single_line = (bottom - top) <= 44.0
     picked: list[OcrWord] = []
     if single_line:
@@ -344,7 +478,6 @@ def select_words_for_region(
     if not picked:
         return ""
 
-    # 按行号与从左到右排序拼接
     picked.sort(key=lambda w: (w.line, w.x))
     lines: list[list[str]] = []
     cur_line = picked[0].line
@@ -366,11 +499,28 @@ def recognize_selection(
     rel_selection: tuple[float, float, float, float],
     is_double_click: bool,
 ) -> str:
-    """对选中区域截图做预处理 + 系统离线 OCR，返回被选中的精准文本。"""
+    """优先用 RapidOCR 识别选区，失败或未安装时自动回退系统内置 OCR。"""
     crop_w, crop_h = logical_crop_size
     if image.isNull() or crop_w <= 0 or crop_h <= 0:
         return ""
 
+    # 1. 优先 RapidOCR（PaddleOCR ONNX，离线高精度、跨平台）
+    rapid = _run_rapid_ocr(image)
+    if rapid is not None:
+        words, img_w, img_h = rapid
+        scale_x = img_w / float(crop_w)
+        scale_y = img_h / float(crop_h)
+        scaled_rect = (
+            rel_selection[0] * scale_x,
+            rel_selection[1] * scale_y,
+            rel_selection[2] * scale_x,
+            rel_selection[3] * scale_y,
+        )
+        text = select_words_for_region(words, scaled_rect, is_double_click)
+        if text:
+            return text
+
+    # 2. 兜底：系统内置 OCR（Windows.Media.Ocr / macOS Vision）
     prepared = preprocess_for_ocr(image, scale=2)
     scale_x = prepared.width() / float(crop_w)
     scale_y = prepared.height() / float(crop_h)
