@@ -19,6 +19,7 @@ from PyQt5.QtGui import (
     QCursor,
     QDesktopServices,
     QFont,
+    QFontDatabase,
     QGuiApplication,
     QIcon,
     QImage,
@@ -76,11 +77,11 @@ ACCENT_HI = "#3b82f6"
 ACCENT_SOFT = "#eff6ff"
 DANGER = "#dc2626"
 
-STYLE_SHEET = f"""
-QWidget {{ color: {TEXT}; font-family: "Microsoft YaHei UI", "Malgun Gothic", "Apple SD Gothic Neo", "PingFang SC", "Segoe UI", sans-serif; }}
-QFrame#card {{ background: {CARD_BG}; border: 1px solid {CARD_BORDER}; border-radius: 14px; }}
+STYLE_SHEET_TEMPLATE = """
+QWidget {{ color: {text}; font-family: {font_stack}; }}
+QFrame#card {{ background: {card_bg}; border: 1px solid {card_border}; border-radius: 14px; }}
 QFrame#headerBar {{
-    background: {HEADER_BG};
+    background: {header_bg};
     border-top-left-radius: 13px;
     border-top-right-radius: 13px;
     border-bottom: 1px solid #eef2f7;
@@ -92,8 +93,8 @@ QLabel#logoBadge {{
     font-size: 11px;
     font-weight: 700;
 }}
-QLabel#title {{ font-size: 13px; font-weight: 600; color: {TITLE_TEXT}; }}
-QLabel#badge {{ color: {ACCENT}; background: {ACCENT_SOFT}; border: 1px solid #dbeafe; border-radius: 8px; padding: 1px 8px; font-size: 10px; font-weight: 600; }}
+QLabel#title {{ font-size: 13px; font-weight: 600; color: {title_text}; }}
+QLabel#badge {{ color: {accent}; background: {accent_soft}; border: 1px solid #dbeafe; border-radius: 8px; padding: 1px 8px; font-size: 10px; font-weight: 600; }}
 QPlainTextEdit#orig {{
     color: #1e293b;
     background: #f8fafc;
@@ -115,39 +116,96 @@ QToolButton#speakBtn:hover {{
     border-color: #93c5fd;
 }}
 QToolButton#speakBtn[playing="true"] {{
-    background: {ACCENT};
-    border: 1px solid {ACCENT};
+    background: {accent};
+    border: 1px solid {accent};
 }}
 QToolButton#speakBtn[playing="true"]:hover {{
     background: #1d4ed8;
     border-color: #1d4ed8;
 }}
-QLabel#status {{ color: {MUTED}; font-size: 11px; }}
+QLabel#status {{ color: {muted}; font-size: 11px; }}
 QTextBrowser#answer {{ background: transparent; border: none; selection-background-color: #bfdbfe; selection-color: #0f172a; }}
 QScrollBar:vertical {{ background: transparent; width: 6px; margin: 2px 0; }}
 QScrollBar::handle:vertical {{ background: #cbd5e1; border-radius: 3px; min-height: 24px; }}
 QScrollBar::handle:vertical:hover {{ background: #94a3b8; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
-QToolButton {{ background: transparent; border: none; color: {MUTED}; padding: 3px 7px; border-radius: 6px; font-size: 12px; }}
-QToolButton:hover {{ background: #eef2f7; color: {TITLE_TEXT}; }}
-QToolButton:checked {{ color: {ACCENT}; background: {ACCENT_SOFT}; font-weight: 600; }}
-QPushButton {{ background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 5px 14px; font-size: 12px; color: {TEXT}; }}
+QToolButton {{ background: transparent; border: none; color: {muted}; padding: 3px 7px; border-radius: 6px; font-size: 12px; }}
+QToolButton:hover {{ background: #eef2f7; color: {title_text}; }}
+QToolButton:checked {{ color: {accent}; background: {accent_soft}; font-weight: 600; }}
+QPushButton {{ background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 5px 14px; font-size: 12px; color: {text}; }}
 QPushButton:hover {{ background: #f1f5f9; border-color: #94a3b8; }}
-QPushButton#primary {{ background: {ACCENT}; border: none; color: white; font-weight: 600; }}
-QPushButton#primary:hover {{ background: {ACCENT_HI}; }}
+QPushButton#primary {{ background: {accent}; border: none; color: white; font-weight: 600; }}
+QPushButton#primary:hover {{ background: {accent_hi}; }}
 QProgressBar {{ background: #eff6ff; border: none; max-height: 3px; border-radius: 1px; }}
-QProgressBar::chunk {{ background: {ACCENT_HI}; border-radius: 1px; }}
+QProgressBar::chunk {{ background: {accent_hi}; border-radius: 1px; }}
 QLineEdit, QPlainTextEdit, QComboBox, QKeySequenceEdit {{
     background: #ffffff; border: 1px solid #cbd5e1; border-radius: 7px; padding: 5px 8px; font-size: 12px;
-    color: {TEXT}; selection-background-color: #bfdbfe; selection-color: #0f172a;
+    color: {text}; selection-background-color: #bfdbfe; selection-color: #0f172a;
 }}
-QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QKeySequenceEdit:focus {{ border-color: {ACCENT_HI}; }}
-QComboBox QAbstractItemView {{ background: #ffffff; color: {TEXT}; selection-background-color: {ACCENT_SOFT}; selection-color: {ACCENT}; border: 1px solid #cbd5e1; }}
-QCheckBox {{ font-size: 12px; spacing: 6px; color: {TEXT}; }}
+QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QKeySequenceEdit:focus {{ border-color: {accent_hi}; }}
+QComboBox QAbstractItemView {{ background: #ffffff; color: {text}; selection-background-color: {accent_soft}; selection-color: {accent}; border: 1px solid #cbd5e1; }}
+QCheckBox {{ font-size: 12px; spacing: 6px; color: {text}; }}
 QDialog {{ background: #f8fafc; }}
-QLabel#section {{ color: {ACCENT}; font-size: 11px; font-weight: 700; padding-top: 6px; }}
-QLabel#hint {{ color: {MUTED}; font-size: 11px; }}
+QLabel#section {{ color: {accent}; font-size: 11px; font-weight: 700; padding-top: 6px; }}
+QLabel#hint {{ color: {muted}; font-size: 11px; }}
 """
+
+
+def resolve_font_family(preferred: str = "") -> str:
+    """解析实际可用中文字体：优先用户指定，其次自动优先霞鹜文楷，最后回退系统默认中文字体。"""
+    candidates: list[str] = []
+    if preferred and preferred.strip():
+        candidates.append(preferred.strip())
+    if plat.IS_MACOS:
+        candidates.extend(["LXGW WenKai", "LXGW WenKai Screen", "LXGW WenKai GB", "PingFang SC", "Hiragino Sans GB"])
+    else:
+        candidates.extend(["LXGW WenKai", "LXGW WenKai Screen", "LXGW WenKai GB", "Microsoft YaHei UI", "Segoe UI"])
+
+    try:
+        if QGuiApplication.instance() is not None:
+            installed = set(QFontDatabase().families())
+            for name in candidates:
+                if name in installed:
+                    return name
+    except Exception:
+        pass
+    return candidates[0]
+
+
+def css_font_stack(preferred: str = "") -> str:
+    primary = resolve_font_family(preferred)
+    fallbacks = (
+        ["PingFang SC", "Hiragino Sans GB", "Apple SD Gothic Neo", "Helvetica Neue", "sans-serif"]
+        if plat.IS_MACOS
+        else ["Microsoft YaHei UI", "Malgun Gothic", "Segoe UI", "sans-serif"]
+    )
+    parts: list[str] = []
+    for name in [primary, *fallbacks]:
+        if name == "sans-serif":
+            parts.append("sans-serif")
+        else:
+            quoted = f'"{name.replace(chr(34), "")}"'
+            if quoted not in parts:
+                parts.append(quoted)
+    return ", ".join(parts)
+
+
+def build_style_sheet(font_family: str = "") -> str:
+    return STYLE_SHEET_TEMPLATE.format(
+        text=TEXT,
+        font_stack=css_font_stack(font_family),
+        card_bg=CARD_BG,
+        card_border=CARD_BORDER,
+        header_bg=HEADER_BG,
+        title_text=TITLE_TEXT,
+        accent=ACCENT,
+        accent_hi=ACCENT_HI,
+        accent_soft=ACCENT_SOFT,
+        muted=MUTED,
+    )
+
+
+STYLE_SHEET = build_style_sheet("")
 
 
 def render_macos_icon_image(size: int) -> QImage:
@@ -294,7 +352,7 @@ class Bubble(QWidget):
     _PILL_H = 34
     _SPLIT_X = 96  # 左：翻译（8..96），右：直接朗读（96..140）
 
-    def __init__(self) -> None:
+    def __init__(self, font_family: str = "") -> None:
         super().__init__(
             None,
             Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus,
@@ -307,6 +365,7 @@ class Bubble(QWidget):
         self.setFixedSize(148, 50)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("左：翻译选中内容  |  右：直接朗读（可按住拖动）")
+        self._font_family = font_family
         self._text = ""
         self._hover_zone = ""      # "" | "translate" | "speak"
         self._pressed_zone = ""
@@ -382,7 +441,8 @@ class Bubble(QWidget):
         painter.setBrush(QColor(255, 255, 255, 242))
         painter.drawEllipse(px + 6, py + 6, 22, 22)
 
-        badge_font = QFont("Microsoft YaHei UI")
+        family = resolve_font_family(self._font_family)
+        badge_font = QFont(family)
         badge_font.setPixelSize(12)
         badge_font.setBold(True)
         painter.setFont(badge_font)
@@ -390,7 +450,7 @@ class Bubble(QWidget):
         painter.drawText(px + 6, py + 6, 22, 22, Qt.AlignCenter, "译")
 
         # 中间「翻译」文案
-        label_font = QFont("Microsoft YaHei UI")
+        label_font = QFont(family)
         label_font.setPixelSize(13)
         label_font.setBold(True)
         painter.setFont(label_font)
@@ -462,6 +522,10 @@ class Bubble(QWidget):
             else:
                 self.clicked.emit(text)
 
+    def apply_font(self, font_family: str) -> None:
+        self._font_family = font_family
+        self.update()
+
     def show_for(self, text: str, x: int, y: int, duration_ms: int = 3500) -> None:
         self._text = text
         self._hover_zone = ""
@@ -500,9 +564,10 @@ class PopupWindow(QWidget):
     def __init__(self, cfg: dict) -> None:
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.cfg = dict(cfg)
+        self._font_family = str(cfg.get("font_family", ""))
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.setStyleSheet(STYLE_SHEET)
+        self.setStyleSheet(build_style_sheet(self._font_family))
 
         self._answer = ""
         self._original_text = ""
@@ -660,9 +725,17 @@ class PopupWindow(QWidget):
         self._resize_timer.timeout.connect(self._fit_height)
 
         self.setFixedWidth(int(cfg.get("popup_width", 470)))
-        self._font_size = 14
+        self._font_size = 15 if plat.IS_MACOS else 14
+        self.answer.setFont(default_font(self._font_family))
 
     # ------------------------------------------------------------------ 生命周期
+    def apply_font(self, font_family: str) -> None:
+        self._font_family = font_family
+        self.setStyleSheet(build_style_sheet(font_family))
+        self.answer.setFont(default_font(font_family))
+        if self._answer or self._turns:
+            self._render()
+
     def _fit_original_height(self) -> None:
         doc = self.original.document()
         viewport_w = self.original.viewport().width()
@@ -689,14 +762,14 @@ class PopupWindow(QWidget):
         if abs(self.original.height() - target_h) > 3:
             self.original.setFixedHeight(target_h)
 
-    def begin(self, text: str, source: str, title: str, font_size: int = 14) -> None:
+    def begin(self, text: str, source: str, title: str, font_size: int | None = None) -> None:
         self._answer = ""
         self._original_text = text
         self._turns = []
         self._active_question = None
         self._stopped = False
         self._started_at = time.time()
-        self._font_size = font_size
+        self._font_size = font_size if font_size is not None else (15 if plat.IS_MACOS else 14)
         self.badge.setText(source or "手动")
         self.original.setPlainText(text)
         self.original.setToolTip(text)
@@ -832,7 +905,9 @@ class PopupWindow(QWidget):
             body_html = self._compose_html()
         scrollbar = self.answer.verticalScrollBar()
         at_bottom = force_bottom or scrollbar.value() >= scrollbar.maximum() - 24
-        self.answer.setHtml(document_html(body_html, self._font_size))
+        self.answer.setHtml(
+            document_html(body_html, self._font_size, font_family=css_font_stack(self._font_family))
+        )
         if at_bottom:
             scrollbar.setValue(scrollbar.maximum())
         self._resize_timer.start(60)
@@ -1000,8 +1075,8 @@ class SettingsDialog(QDialog):
     def __init__(self, cfg: dict, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("DeepDict 设置")
-        self.setWindowIcon(app_icon())
-        self.setStyleSheet(STYLE_SHEET)
+        self.setWindowIcon(dock_icon())
+        self.setStyleSheet(build_style_sheet(str(cfg.get("font_family", ""))))
         self.setMinimumWidth(520)
         self.cfg = dict(cfg)
         self._worker: _ConnectionTest | None = None
@@ -1055,6 +1130,18 @@ class SettingsDialog(QDialog):
         self.lang_box.addItems(cfgmod.LANGUAGE_PRESETS)
         self.lang_box.setCurrentText(str(cfg.get("target_language", "简体中文")))
         form2.addRow("译文语言", self.lang_box)
+
+        self.font_box = QComboBox()
+        self.font_box.setEditable(True)
+        for font_id, label in cfgmod.FONT_PRESETS:
+            self.font_box.addItem(label, font_id)
+        current_font = str(cfg.get("font_family", "")).strip()
+        fidx = self.font_box.findData(current_font)
+        if fidx >= 0:
+            self.font_box.setCurrentIndex(fidx)
+        else:
+            self.font_box.setEditText(current_font)
+        form2.addRow("显示字体", self.font_box)
 
         self.hotkey_edit = QKeySequenceEdit(QKeySequence(str(cfg.get("hotkey", "Ctrl+Alt+D"))))
         form2.addRow("划词快捷键", self.hotkey_edit)
@@ -1129,6 +1216,12 @@ class SettingsDialog(QDialog):
         model = self.model_box.currentData()
         data["model"] = str(model or self.model_box.currentText().split(" — ")[0]).strip()
         data["target_language"] = self.lang_box.currentText().strip() or "简体中文"
+        font_data = self.font_box.currentData()
+        font_text = self.font_box.currentText().strip()
+        if font_data is not None and font_text == self.font_box.itemText(self.font_box.currentIndex()):
+            data["font_family"] = str(font_data)
+        else:
+            data["font_family"] = "" if font_text.startswith("自动") else font_text
         hotkey = self.hotkey_edit.keySequence().toString()
         if hotkey:
             data["hotkey"] = hotkey
@@ -1180,11 +1273,11 @@ class InputDialog(QDialog):
 
     submitted = pyqtSignal(str)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, font_family: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent, Qt.Dialog | Qt.WindowStaysOnTopHint)
         self.setWindowTitle("输入翻译")
-        self.setWindowIcon(app_icon())
-        self.setStyleSheet(STYLE_SHEET)
+        self.setWindowIcon(dock_icon())
+        self.setStyleSheet(build_style_sheet(font_family))
         self.setMinimumSize(520, 220)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 12)
@@ -1221,15 +1314,16 @@ class InputDialog(QDialog):
         super().keyPressEvent(event)
 
 
-def default_font() -> QFont:
+def default_font(font_family: str = "") -> QFont:
+    primary = resolve_font_family(font_family)
     if plat.IS_MACOS:
-        QFont.insertSubstitutions("PingFang SC", ["Apple SD Gothic Neo", "Helvetica Neue"])
-        font = QFont("PingFang SC")
-        font.setPointSize(11)
+        QFont.insertSubstitutions(primary, ["PingFang SC", "Apple SD Gothic Neo", "Helvetica Neue"])
+        font = QFont(primary)
+        font.setPointSize(12)
     else:
-        # Windows 下为微软雅黑注册现代韩文字体 Malgun Gothic 作为回退，避免回退到粗糙的旧版 Gulim
-        QFont.insertSubstitutions("Microsoft YaHei UI", ["Malgun Gothic", "Segoe UI"])
-        font = QFont("Microsoft YaHei UI")
-        font.setPointSize(9)
+        # Windows 下为中文字体注册现代韩文字体 Malgun Gothic 作为回退，避免回退到粗糙的旧版 Gulim
+        QFont.insertSubstitutions(primary, ["Microsoft YaHei UI", "Malgun Gothic", "Segoe UI"])
+        font = QFont(primary)
+        font.setPointSize(10)
     font.setStyleStrategy(QFont.PreferAntialias)
     return font

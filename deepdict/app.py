@@ -231,9 +231,10 @@ class DeepDictApp(QObject):
 
         self.tts = ttsmod.TTSPlayer()
 
-        self.bubble = ui.Bubble()
+        self.bubble = ui.Bubble(str(self.cfg.get("font_family", "")))
         self.bubble.clicked.connect(self._on_bubble_clicked)
         self.bubble.speak_clicked.connect(self._on_bubble_speak_clicked)
+        self.app.setFont(ui.default_font(str(self.cfg.get("font_family", ""))))
 
         self._build_tray()
 
@@ -317,7 +318,7 @@ class DeepDictApp(QObject):
         self.status_window.setWindowTitle("DeepDict")
         self.status_window.setObjectName("statusWindow")
         self.status_window.setWindowIcon(ui.dock_icon())
-        self.status_window.setStyleSheet(ui.STYLE_SHEET + "QWidget#statusWindow { background: #f8fafc; }")
+        self._apply_status_style()
         self.status_window.setMinimumWidth(420)
         layout = QVBoxLayout(self.status_window)
         layout.setContentsMargins(18, 16, 18, 16)
@@ -351,6 +352,12 @@ class DeepDictApp(QObject):
             row.addWidget(button)
         layout.addLayout(row)
         self._update_status()
+
+    def _apply_status_style(self) -> None:
+        font_family = str(self.cfg.get("font_family", ""))
+        self.status_window.setStyleSheet(
+            ui.build_style_sheet(font_family) + "QWidget#statusWindow { background: #f8fafc; }"
+        )
 
     def _request_accessibility(self) -> None:
         if macutil is not None:
@@ -879,7 +886,7 @@ class DeepDictApp(QObject):
         if self._input_open:
             return
         self._input_open = True
-        dialog = ui.InputDialog()
+        dialog = ui.InputDialog(str(self.cfg.get("font_family", "")))
         dialog.submitted.connect(self._on_input_submitted)
         dialog.exec_()
         self._input_open = False
@@ -897,8 +904,13 @@ class DeepDictApp(QObject):
             self.cfg = dialog.cfg
             cfgmod.save_config(self.cfg)
             self._register_hotkeys()
+            font_family = str(self.cfg.get("font_family", ""))
+            self.app.setFont(ui.default_font(font_family))
             self.popup.cfg = dict(self.cfg)
             self.popup.set_model(str(self.cfg.get("model")))
+            self.popup.apply_font(font_family)
+            self.bubble.apply_font(font_family)
+            self._apply_status_style()
             set_autostart(bool(self.cfg.get("autostart")))
             self.autostart_action.setChecked(bool(self.cfg.get("autostart")))
             self.tray.setToolTip(f"{APP_TITLE} · {self.cfg.get('hotkey')}")

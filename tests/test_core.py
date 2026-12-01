@@ -229,6 +229,15 @@ class MarkdownTests(unittest.TestCase):
         html = render_markdown("见 [文档](https://example.com)")
         self.assertIn('href="https://example.com"', html)
 
+    def test_document_html_font_family(self):
+        from deepdict.markdown_view import document_html
+
+        doc = document_html("<p>你好</p>", font_size=15, font_family='"LXGW WenKai", "PingFang SC", sans-serif')
+        self.assertIn('font-family: "LXGW WenKai", "PingFang SC", sans-serif;', doc)
+        default_doc = document_html("<p>你好</p>")
+        self.assertIn('"LXGW WenKai"', default_doc)
+        self.assertIn('"Apple SD Gothic Neo"', default_doc)
+
     def test_example_sentence_gets_inline_tts_button(self):
         md = "- **例句**：*봄이 오면 개나리꽃이 핍니다.*（春天一到，连翘花就会开。）"
         html = render_markdown(md)

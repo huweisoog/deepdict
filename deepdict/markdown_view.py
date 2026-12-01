@@ -176,21 +176,34 @@ def render_markdown(text: str) -> str:
     return "\n".join(out)
 
 
-def document_html(body: str, font_size: int = 14, color: str = "#1e293b", muted: str = "#64748b") -> str:
+DEFAULT_HTML_FONT_FAMILY = (
+    '"LXGW WenKai", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", '
+    '"Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", sans-serif'
+)
+
+
+def document_html(
+    body: str,
+    font_size: int = 14,
+    color: str = "#1e293b",
+    muted: str = "#64748b",
+    font_family: str = "",
+) -> str:
+    family = font_family.strip() if font_family and font_family.strip() else DEFAULT_HTML_FONT_FAMILY
     return f"""<html><head><style>
     body {{
-        font-family: "Microsoft YaHei UI", "Malgun Gothic", "Apple SD Gothic Neo", "PingFang SC", "Segoe UI", sans-serif;
+        font-family: {family};
         color: {color};
         font-size: {font_size}px;
-        line-height: 138%;
+        line-height: 148%;
     }}
     p {{ margin: 0 0 7px 0; }}
     h1, h2, h3, h4 {{ color: #0f172a; margin: 8px 0 4px 0; }}
     h3 {{ font-size: {font_size + 2}px; }}
     ul, ol {{ margin: 2px 0 7px 18px; }}
     li {{ margin: 3px 0; }}
-    code {{ background-color: #eff6ff; color: #1d4ed8; padding: 1px 5px; border-radius: 4px; }}
-    pre {{ background-color: #f8fafc; color: #0f172a; padding: 8px 10px; border: 1px solid #e2e8f0; }}
+    code {{ background-color: #eff6ff; color: #1d4ed8; padding: 1px 5px; border-radius: 4px; font-family: "SF Mono", "Menlo", "Consolas", monospace; }}
+    pre {{ background-color: #f8fafc; color: #0f172a; padding: 8px 10px; border: 1px solid #e2e8f0; font-family: "SF Mono", "Menlo", "Consolas", monospace; }}
     blockquote {{ color: {muted}; border-left: 3px solid #3b82f6; padding-left: 9px; margin: 6px 0; }}
     a {{ color: #2563eb; text-decoration: none; }}
     a.tts {{ background-color: #dbeafe; color: #1d4ed8; font-size: {max(11, font_size - 2)}px; font-weight: 600; text-decoration: none; }}

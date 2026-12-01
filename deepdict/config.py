@@ -24,6 +24,7 @@ DEFAULTS: dict[str, Any] = {
     "temperature": 0.2,
     "max_tokens": 900,
     "custom_system_prompt": "",
+    "font_family": "",
 }
 
 MODEL_PRESETS = [
@@ -32,6 +33,27 @@ MODEL_PRESETS = [
 ]
 
 LANGUAGE_PRESETS = ["简体中文", "繁體中文", "English", "日本語", "한국어"]
+
+FONT_PRESETS = (
+    [
+        ("", "自动（优先霞鹜文楷 / 苹方）"),
+        ("LXGW WenKai", "霞鹜文楷（LXGW WenKai）"),
+        ("PingFang SC", "苹方（PingFang SC）"),
+        ("Hiragino Sans GB", "冬青黑体（Hiragino Sans GB）"),
+        ("Lantinghei SC", "兰亭黑（Lantinghei SC）"),
+        ("Songti SC", "华文宋体（Songti SC）"),
+        ("Kaiti SC", "华文楷体（Kaiti SC）"),
+        ("Yuanti SC", "华文圆体（Yuanti SC）"),
+    ]
+    if sys.platform == "darwin"
+    else [
+        ("", "自动（优先霞鹜文楷 / 微软雅黑）"),
+        ("LXGW WenKai", "霞鹜文楷（LXGW WenKai）"),
+        ("Microsoft YaHei UI", "微软雅黑（Microsoft YaHei UI）"),
+        ("KaiTi", "楷体（KaiTi）"),
+        ("SimSun", "宋体（SimSun）"),
+    ]
+)
 
 
 def config_dir() -> Path:
