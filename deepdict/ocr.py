@@ -234,7 +234,7 @@ def _get_rapid_engine():
         try:
             from rapidocr_onnxruntime import RapidOCR
 
-            _RAPID_ENGINE = RapidOCR(use_cls=False)
+            _RAPID_ENGINE = RapidOCR(use_cls=False, unclip_ratio=2.0)
             return _RAPID_ENGINE
         except Exception:
             _RAPID_UNAVAILABLE = True
@@ -242,13 +242,13 @@ def _get_rapid_engine():
 
 
 def _qimage_to_clean_rgb_array(image: QImage):
-    """把 QImage 转为去蓝底高亮、保留平滑抗锯齿灰度的 RGB numpy 数组，供 RapidOCR 直接推理。"""
+    """去高亮底色并加白边留白，避免 DBNet 在窄条边缘把一行拆碎或乱序。"""
     import numpy as np
 
     src = image.convertToFormat(QImage.Format_RGB32)
     w, h = src.width(), src.height()
     if w <= 0 or h <= 0:
-        return None, 1.0, 1.0
+        return None, 1.0, 1.0, 0.0, 0.0
 
     bpl = src.bytesPerLine()
     raw = src.constBits().asstring(bpl * h)
@@ -262,7 +262,7 @@ def _qimage_to_clean_rgb_array(image: QImage):
     is_light_bg = int(np.median(border)) >= 120
 
     if is_light_bg:
-        # 仅洗白蓝色/彩色选区高亮背景与浅蓝灰框，完整保留黑色与抗锯齿灰度文字笔画
+        # 仅洗白蓝色/彩色选区高亮背景，完整保留黑色与抗锯齿灰度文字笔画
         blue_highlight = (b - r > 12) & (gray > 80)
         warm_highlight = (r - b > 24) & (gray > 145)
         out = np.where(blue_highlight | warm_highlight, 255, gray).astype(np.uint8)
@@ -270,21 +270,25 @@ def _qimage_to_clean_rgb_array(image: QImage):
         out = (255 - gray).astype(np.uint8)
 
     rgb = np.stack([out, out, out], axis=-1)
-    # 屏幕 PDF 字体像素较细，适度 3 倍放大 + 轻度锐化，显著减少撇号('→t)与衬线字母(g→o, e→c)误识
-    max_dim = max(w, h)
-    scale = 3.0 if max_dim <= 650 else 2.0 if max_dim <= 1100 else 1.5 if max_dim <= 1600 else 1.0
-    if scale > 1.0:
+    # 仅在极小裁剪图（高度<60px）时轻度 1.5x 放大；正常字号保持 1.0x，避免把字放太大导致行内断裂
+    if h < 60:
         try:
             import cv2
 
-            new_w = max(1, int(round(w * scale)))
-            new_h = max(1, int(round(h * scale)))
-            rgb = cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
-            blur = cv2.GaussianBlur(rgb, (0, 0), 1.2)
-            rgb = cv2.addWeighted(rgb, 1.45, blur, -0.45, 0)
+            rgb = cv2.resize(rgb, (int(round(w * 1.5)), int(round(h * 1.5))), interpolation=cv2.INTER_CUBIC)
         except Exception:
-            scale = 1.0
-    return rgb, float(rgb.shape[1]), float(rgb.shape[0])
+            pass
+
+    content_h, content_w = rgb.shape[0], rgb.shape[1]
+    pad_y = max(100, content_h // 2)
+    pad_x = max(72, content_w // 10)
+    try:
+        import cv2
+
+        padded = cv2.copyMakeBorder(rgb, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+    except Exception:
+        padded = np.pad(rgb, ((pad_y, pad_y), (pad_x, pad_x), (0, 0)), mode="constant", constant_values=255)
+    return padded, float(content_w), float(content_h), float(pad_x), float(pad_y)
 
 
 _OCR_CONTRACTIONS = (
@@ -319,7 +323,7 @@ def _run_rapid_ocr(image: QImage) -> tuple[list[OcrWord], float, float] | None:
     if engine is None:
         return None
     try:
-        rgb, img_w, img_h = _qimage_to_clean_rgb_array(image)
+        rgb, img_w, img_h, pad_x, pad_y = _qimage_to_clean_rgb_array(image)
         if rgb is None:
             return None
         result, _ = engine(rgb)
@@ -330,8 +334,9 @@ def _run_rapid_ocr(image: QImage) -> tuple[list[OcrWord], float, float] | None:
     for line_idx, item in enumerate(result or []):
         if not item or len(item) < 2:
             continue
-        box, text = item[0], item[1]
-        words.extend(split_line_to_words(box, str(text), line_idx))
+        raw_box, text = item[0], item[1]
+        shifted_box = [[float(pt[0]) - pad_x, float(pt[1]) - pad_y] for pt in raw_box]
+        words.extend(split_line_to_words(shifted_box, str(text), line_idx))
     return words, img_w, img_h
 
 
@@ -509,19 +514,27 @@ def select_words_for_region(
     if not picked:
         return ""
 
-    picked.sort(key=lambda w: (w.line, w.x))
-    lines: list[list[str]] = []
-    cur_line = picked[0].line
-    bucket: list[str] = []
+    # 按视觉 Y 坐标聚类成行（不依赖检测器原始框顺序），同行严格按 X 从左到右排列
+    picked.sort(key=lambda w: w.cy)
+    rows: list[list[OcrWord]] = []
     for w in picked:
-        if w.line != cur_line:
-            lines.append(bucket)
-            bucket = []
-            cur_line = w.line
-        bucket.append(w.text)
-    if bucket:
-        lines.append(bucket)
-    return "\n".join(" ".join(row) for row in lines).strip()
+        placed = False
+        for row in rows:
+            row_cy = sum(item.cy for item in row) / len(row)
+            row_h = max(item.h for item in row)
+            if abs(w.cy - row_cy) <= max(14.0, max(row_h, w.h) * 0.55):
+                row.append(w)
+                placed = True
+                break
+        if not placed:
+            rows.append([w])
+
+    rows.sort(key=lambda row: sum(item.cy for item in row) / len(row))
+    out_lines: list[str] = []
+    for row in rows:
+        row.sort(key=lambda item: item.x)
+        out_lines.append(" ".join(item.text for item in row))
+    return "\n".join(out_lines).strip()
 
 
 def recognize_selection(

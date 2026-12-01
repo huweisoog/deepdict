@@ -184,6 +184,19 @@ class TextTests(unittest.TestCase):
             ocr.fix_common_ocr_artifacts("Maybe youtre learning that languaoe, donlt stop."),
             "Maybe you're learning that language, don't stop.",
         )
+        # 同一视觉行即使被检测器拆成不同 line_idx，也必须按 X 坐标从左到右还原为单行
+        scrambled = [
+            ocr.OcrWord("it", 180, 50, 20, 26, 0),
+            ocr.OcrWord("is", 206, 50, 22, 26, 0),
+            ocr.OcrWord("probably", 236, 51, 90, 26, 1),
+            ocr.OcrWord("okay.", 334, 51, 56, 26, 1),
+            ocr.OcrWord("to", 80, 52, 24, 26, 2),
+            ocr.OcrWord("view", 110, 52, 54, 26, 2),
+        ]
+        self.assertEqual(
+            ocr.select_words_for_region(scrambled, (75, 62, 395, 64), is_double_click=False),
+            "to view it is probably okay.",
+        )
 
     def test_updater_helpers(self):
         from deepdict import updater
