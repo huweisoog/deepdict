@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -269,8 +270,9 @@ def _qimage_to_clean_rgb_array(image: QImage):
         out = (255 - gray).astype(np.uint8)
 
     rgb = np.stack([out, out, out], axis=-1)
-    # 极小截屏区域适度放大，提高小字号 PDF 识别率
-    scale = 2.0 if h < 140 else 1.5 if h < 220 else 1.0
+    # 屏幕 PDF 字体像素较细，适度 3 倍放大 + 轻度锐化，显著减少撇号('→t)与衬线字母(g→o, e→c)误识
+    max_dim = max(w, h)
+    scale = 3.0 if max_dim <= 650 else 2.0 if max_dim <= 1100 else 1.5 if max_dim <= 1600 else 1.0
     if scale > 1.0:
         try:
             import cv2
@@ -278,9 +280,38 @@ def _qimage_to_clean_rgb_array(image: QImage):
             new_w = max(1, int(round(w * scale)))
             new_h = max(1, int(round(h * scale)))
             rgb = cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
+            blur = cv2.GaussianBlur(rgb, (0, 0), 1.2)
+            rgb = cv2.addWeighted(rgb, 1.45, blur, -0.45, 0)
         except Exception:
             scale = 1.0
     return rgb, float(rgb.shape[1]), float(rgb.shape[0])
+
+
+_OCR_CONTRACTIONS = (
+    (re.compile(r"\b([Yy])ou[tl]re\b"), r"\1ou're"),
+    (re.compile(r"\b([Ww])e[tl]re\b"), r"\1e're"),
+    (re.compile(r"\b([Tt])hey[tl]re\b"), r"\1hey're"),
+    (re.compile(r"\b([Dd])on[tl]t\b"), r"\1on't"),
+    (re.compile(r"\b([Dd])oesn[tl]t\b"), r"\1oesn't"),
+    (re.compile(r"\b([Dd])idn[tl]t\b"), r"\1idn't"),
+    (re.compile(r"\b([Cc])an[tl]t\b"), r"\1an't"),
+    (re.compile(r"\b([Ww])on[tl]t\b"), r"\1on't"),
+    (re.compile(r"\b([Ii])sn[tl]t\b"), r"\1sn't"),
+    (re.compile(r"\b([Aa])ren[tl]t\b"), r"\1ren't"),
+    (re.compile(r"\b([Ww])asn[tl]t\b"), r"\1asn't"),
+    (re.compile(r"\b([Ww])eren[tl]t\b"), r"\1eren't"),
+    (re.compile(r"\b([Ii])t[tl]s\b"), r"\1t's"),
+    (re.compile(r"\b([Tt])hat[tl]s\b"), r"\1hat's"),
+    (re.compile(r"\b([Ll])anguaoe(s?)\b"), r"\1anguage\2"),
+)
+
+
+def fix_common_ocr_artifacts(text: str) -> str:
+    """修正英语 OCR 最常见且绝不会与正常词冲突的形近误识（如 youtre -> you're）。"""
+    out = text or ""
+    for pat, repl in _OCR_CONTRACTIONS:
+        out = pat.sub(repl, out)
+    return out
 
 
 def _run_rapid_ocr(image: QImage) -> tuple[list[OcrWord], float, float] | None:
@@ -516,7 +547,7 @@ def recognize_selection(
             rel_selection[2] * scale_x,
             rel_selection[3] * scale_y,
         )
-        text = select_words_for_region(words, scaled_rect, is_double_click)
+        text = fix_common_ocr_artifacts(select_words_for_region(words, scaled_rect, is_double_click))
         if text:
             return text
 
@@ -543,7 +574,7 @@ def recognize_selection(
             words = _run_macos_ocr(tmp_path)
         else:
             words = []
-        return select_words_for_region(words, scaled_rect, is_double_click)
+        return fix_common_ocr_artifacts(select_words_for_region(words, scaled_rect, is_double_click))
     finally:
         try:
             tmp_path.unlink(missing_ok=True)

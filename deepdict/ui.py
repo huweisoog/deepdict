@@ -93,13 +93,15 @@ QLabel#logoBadge {{
 }}
 QLabel#title {{ font-size: 13px; font-weight: 600; color: {TITLE_TEXT}; }}
 QLabel#badge {{ color: {ACCENT}; background: {ACCENT_SOFT}; border: 1px solid #dbeafe; border-radius: 8px; padding: 1px 8px; font-size: 10px; font-weight: 600; }}
-QLabel#orig {{
+QPlainTextEdit#orig {{
     color: #1e293b;
     background: #f8fafc;
     border: 1px solid #e2e8f0;
     border-radius: 8px;
-    padding: 7px 10px;
+    padding: 5px 8px;
     font-size: 13px;
+    selection-background-color: #bfdbfe;
+    selection-color: #0f172a;
 }}
 QToolButton#speakBtn {{
     background: #eff6ff;
@@ -502,6 +504,7 @@ class PopupWindow(QWidget):
         self.setStyleSheet(STYLE_SHEET)
 
         self._answer = ""
+        self._original_text = ""
         self._turns: list[tuple[str | None, str]] = []  # (追问文本或None, 回答Markdown)
         self._active_question: str | None = None
         self._render_pending = False
@@ -574,11 +577,14 @@ class PopupWindow(QWidget):
 
         orig_row = QHBoxLayout()
         orig_row.setSpacing(6)
-        self.original = QLabel()
+        self.original = QPlainTextEdit()
         self.original.setObjectName("orig")
-        self.original.setWordWrap(True)
-        self.original.setMaximumHeight(64)
-        self.original.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.original.setReadOnly(True)
+        self.original.setFrameShape(QFrame.NoFrame)
+        self.original.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.original.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.original.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.original.setFixedHeight(38)
         self.speak_btn = QToolButton()
         self.speak_btn.setObjectName("speakBtn")
         self.speak_btn.setIcon(speaker_icon("idle", 18))
@@ -656,17 +662,44 @@ class PopupWindow(QWidget):
         self._font_size = 14
 
     # ------------------------------------------------------------------ 生命周期
+    def _fit_original_height(self) -> None:
+        doc = self.original.document()
+        viewport_w = self.original.viewport().width()
+        if not self.isVisible() or viewport_w < 160:
+            viewport_w = max(180, self.width() - 108)
+        doc.setTextWidth(viewport_w)
+        # QPlainTextDocumentLayout 返回的 height 为行数/块高度，结合行高折算精确像素
+        line_h = max(18, self.original.fontMetrics().lineSpacing())
+        lines = 0
+        block = doc.begin()
+        while block.isValid():
+            layout = block.layout()
+            lines += max(1, layout.lineCount() if layout and layout.lineCount() > 0 else 1)
+            block = block.next()
+        # 尚未完成换行布局时按字符宽度估算行数
+        if lines <= 1 and self._original_text:
+            fm = self.original.fontMetrics()
+            est = 0
+            for raw_line in self._original_text.splitlines() or [self._original_text]:
+                w_px = fm.horizontalAdvance(raw_line)
+                est += max(1, (w_px + max(1, viewport_w - 14) - 1) // max(1, viewport_w - 14))
+            lines = max(lines, est)
+        target_h = max(36, min(lines * line_h + 18, 136))
+        if abs(self.original.height() - target_h) > 3:
+            self.original.setFixedHeight(target_h)
+
     def begin(self, text: str, source: str, title: str, font_size: int = 14) -> None:
         self._answer = ""
+        self._original_text = text
         self._turns = []
         self._active_question = None
         self._stopped = False
         self._started_at = time.time()
         self._font_size = font_size
         self.badge.setText(source or "手动")
-        shown = text if len(text) <= 220 else text[:220] + "…"
-        self.original.setText(shown)
+        self.original.setPlainText(text)
         self.original.setToolTip(text)
+        self._fit_original_height()
         self.status.setText(f"{self._model} · 请求中…")
         self.progress.show()
         self.copy_btn.setText("复制")
@@ -816,6 +849,7 @@ class PopupWindow(QWidget):
         self._render()
 
     def _fit_height(self, force: bool = False) -> None:
+        self._fit_original_height()
         document = self.answer.document()
         viewport_width = self.answer.viewport().width()
         if not self.isVisible() or viewport_width < 200:
@@ -873,7 +907,7 @@ class PopupWindow(QWidget):
         if self._tts_state in ("loading", "playing"):
             self.stop_speak_requested.emit()
             return
-        text = self.original.toolTip().strip()
+        text = (self._original_text or self.original.toPlainText()).strip()
         if text:
             self._speaking_text = text
             self.speak_requested.emit(text)
@@ -905,13 +939,13 @@ class PopupWindow(QWidget):
         super().hideEvent(event)
 
     def _copy_answer(self) -> None:
-        text = self._answer or self.original.toolTip()
+        text = self._answer or self._original_text or self.original.toPlainText()
         QApplication.clipboard().setText(text)
         self.copy_btn.setText("已复制")
         QTimer.singleShot(1200, lambda: self.copy_btn.setText("复制"))
 
     def _retry(self) -> None:
-        text = self.original.toolTip()
+        text = self._original_text or self.original.toPlainText()
         if text:
             self.regenerate_requested.emit(text)
 

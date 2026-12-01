@@ -180,6 +180,10 @@ class TextTests(unittest.TestCase):
         split = ocr.split_line_to_words([[0, 50], [210, 50], [210, 76], [0, 76]], "a lot of polyglots is", 0)
         self.assertEqual([w.text for w in split], ["a", "lot", "of", "polyglots", "is"])
         self.assertGreater(split[3].x, split[2].x)
+        self.assertEqual(
+            ocr.fix_common_ocr_artifacts("Maybe youtre learning that languaoe, donlt stop."),
+            "Maybe you're learning that language, don't stop.",
+        )
 
 
 class MarkdownTests(unittest.TestCase):
