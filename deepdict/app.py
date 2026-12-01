@@ -32,6 +32,7 @@ from PyQt5.QtWidgets import (
 from . import APP_NAME, APP_TITLE, __version__, ai
 from . import capture as cap
 from . import config as cfgmod
+from . import ocr as ocrmod
 from . import platform_util as plat
 from . import tts as ttsmod
 from . import ui
@@ -205,6 +206,8 @@ class DeepDictApp(QObject):
         self._hook = None
         self._mac_monitor = None
         self._down_point: tuple[int, int] | None = None
+        self._down_logical: tuple[int, int] | None = None
+        self._last_sel_region: tuple[int, int, int, int, int, float] | None = None
         self._down_own = False
         self._down_time = 0.0
         self._mouse_down = False
@@ -504,7 +507,10 @@ class DeepDictApp(QObject):
     def _on_selection_ready(self, sel, purpose: str, token: int) -> None:
         if token != self._sel:
             return
-        if purpose == "bubble_speak":
+        if not sel.text and purpose in ("bubble", "bubble_speak"):
+            if self._try_ocr_fallback(purpose, token, sel):
+                return
+        if purpose in ("bubble_speak", "bubble_speak_ocr"):
             if not sel.text:
                 self.tray.showMessage(
                     APP_TITLE,
@@ -540,14 +546,76 @@ class DeepDictApp(QObject):
             if purpose == "hotkey":
                 self.show_input()
             else:
+                copy_hint = "Cmd+C" if plat.IS_MACOS else "Ctrl+C"
                 pos = QCursor.pos()
                 self.popup.begin("（未检测到选中的文字）", "提示", "")
-                self.popup.fail("当前应用未返回选中内容，请确认已选中文字或先按 Cmd+C 后点菜单栏「翻译剪贴板」。")
+                self.popup.fail(f"当前应用未返回选中内容，请确认已选中文字或先按 {copy_hint} 后点托盘「翻译剪贴板」。")
                 self.popup.show_near(pos.x(), pos.y())
             return
         # 弹窗定位用 Qt 的逻辑坐标（已经过 DPI 换算），避免高缩放下偏移
         pos = QCursor.pos()
         self._start_translation(sel.text, sel.source, sel.title, pos.x(), pos.y())
+
+    def _try_ocr_fallback(self, purpose: str, token: int, base_sel) -> bool:
+        """当 PDF 禁止复制或为扫描件导致 UIA/Ctrl+C 均为空时，自动截取选区做本地离线 OCR。"""
+        region = self._last_sel_region
+        if region is None:
+            return False
+        x1, y1, x2, y2, kind, ts = region
+        if time.monotonic() - ts > 15.0:
+            return False
+        is_double = kind == 1
+        cx = int((x1 + x2) * 0.5)
+        cy = int((y1 + y2) * 0.5)
+        screen = QApplication.screenAt(QPoint(cx, cy)) or QApplication.primaryScreen()
+        if screen is None:
+            return False
+        geom = screen.geometry()
+        if is_double:
+            left = cx - 180
+            right = cx + 180
+            top = cy - 46
+            bottom = cy + 46
+        else:
+            left = min(x1, x2) - 44
+            right = max(x1, x2) + 44
+            top = min(y1, y2) - 40
+            bottom = max(y1, y2) + 40
+        left = max(geom.left(), left)
+        top = max(geom.top(), top)
+        right = min(geom.right(), right)
+        bottom = min(geom.bottom(), bottom)
+        crop_w = right - left
+        crop_h = bottom - top
+        if crop_w < 16 or crop_h < 16:
+            return False
+
+        pixmap = screen.grabWindow(0, left - geom.left(), top - geom.top(), crop_w, crop_h)
+        if pixmap.isNull():
+            return False
+        image = pixmap.toImage()
+        rel_sel = (float(x1 - left), float(y1 - top), float(x2 - left), float(y2 - top))
+        next_purpose = f"{purpose}_ocr"
+
+        def _ocr_worker() -> None:
+            text = ""
+            try:
+                text = cap.clean_text(
+                    ocrmod.recognize_selection(image, (crop_w, crop_h), rel_sel, is_double),
+                    int(self.cfg.get("max_selection_chars", 4000)),
+                )
+            except Exception:
+                text = ""
+            result = cap.Selection(
+                text=text,
+                source="OCR" if text else "",
+                hwnd=getattr(base_sel, "hwnd", 0),
+                title=getattr(base_sel, "title", ""),
+            )
+            self.bridge.selection_ready.emit(result, next_purpose, token)
+
+        threading.Thread(target=_ocr_worker, name="deepdict-ocr", daemon=True).start()
+        return True
 
     # ------------------------------------------------------------------ 气泡
     def _on_mac_mouse_down(self, x: int, y: int) -> None:
@@ -599,20 +667,29 @@ class DeepDictApp(QObject):
         if event == "down":
             self._down_own = self._is_point_in_own_window(x, y)
             self._down_point = (x, y)
+            qpos = QCursor.pos()
+            self._down_logical = (qpos.x(), qpos.y())
             self._down_time = time.time()
             self.bridge.dismiss_popup.emit(x, y)
         elif event == "up":
             down = self._down_point
+            down_logical = self._down_logical
             down_own = self._down_own
             self._down_point = None
+            self._down_logical = None
             self._down_own = False
             if down_own or not down or not self.cfg.get("auto_bubble", True):
                 return
             dx, dy = x - down[0], y - down[1]
             if dx * dx + dy * dy >= 36:
+                up_q = QCursor.pos()
+                dlx, dly = down_logical if down_logical else (up_q.x(), up_q.y())
+                self._last_sel_region = (dlx, dly, up_q.x(), up_q.y(), 0, time.monotonic())
                 self.bridge.mouse_release.emit(x, y, 0)
         elif event == "dblclick":
             if not self._down_own and self.cfg.get("auto_bubble", True):
+                up_q = QCursor.pos()
+                self._last_sel_region = (up_q.x(), up_q.y(), up_q.x(), up_q.y(), 1, time.monotonic())
                 self.bridge.mouse_release.emit(x, y, 1)
 
     def _on_mouse_release(self, x: int, y: int, kind: int) -> None:

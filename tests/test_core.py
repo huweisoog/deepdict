@@ -165,6 +165,19 @@ class TextTests(unittest.TestCase):
         self.assertEqual(ui.Bubble._zone_at(ui.Bubble, QPoint(40, 20)), "translate")
         self.assertEqual(ui.Bubble._zone_at(ui.Bubble, QPoint(116, 20)), "speak")
 
+    def test_ocr_select_words_for_double_click_and_drag(self):
+        from deepdict import ocr
+
+        words = [
+            ocr.OcrWord("a", 10, 50, 15, 24, 0),
+            ocr.OcrWord("lot", 30, 50, 36, 24, 0),
+            ocr.OcrWord("of", 72, 50, 24, 24, 0),
+            ocr.OcrWord("polyglots", 104, 50, 110, 26, 0),
+            ocr.OcrWord("is", 220, 50, 20, 24, 0),
+        ]
+        self.assertEqual(ocr.select_words_for_region(words, (150, 62, 150, 62), is_double_click=True), "polyglots")
+        self.assertEqual(ocr.select_words_for_region(words, (32, 60, 205, 64), is_double_click=False), "lot of polyglots")
+
 
 class MarkdownTests(unittest.TestCase):
     def test_bold_and_list(self):
