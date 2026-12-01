@@ -6,15 +6,17 @@ import ctypes
 import html
 import sys
 import time
+from urllib.parse import parse_qs, unquote
 
 if sys.platform == "win32":
     from ctypes import wintypes
 else:
     wintypes = None  # type: ignore[assignment]
 
-from PyQt5.QtCore import QPoint, QSize, Qt, QThread, QTimer, pyqtSignal
+from PyQt5.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt5.QtGui import (
     QColor,
+    QDesktopServices,
     QFont,
     QGuiApplication,
     QIcon,
@@ -22,7 +24,10 @@ from PyQt5.QtGui import (
     QLinearGradient,
     QPainter,
     QPainterPath,
+    QPen,
     QPixmap,
+    QPolygonF,
+    QTextDocument,
 )
 from PyQt5.QtWidgets import (
     QApplication,
@@ -69,7 +74,7 @@ ACCENT_SOFT = "#eff6ff"
 DANGER = "#dc2626"
 
 STYLE_SHEET = f"""
-QWidget {{ color: {TEXT}; font-family: "PingFang SC", "Microsoft YaHei UI", "Segoe UI", sans-serif; }}
+QWidget {{ color: {TEXT}; font-family: "Microsoft YaHei UI", "Malgun Gothic", "Apple SD Gothic Neo", "PingFang SC", "Segoe UI", sans-serif; }}
 QFrame#card {{ background: {CARD_BG}; border: 1px solid {CARD_BORDER}; border-radius: 14px; }}
 QFrame#headerBar {{
     background: {HEADER_BG};
@@ -87,13 +92,30 @@ QLabel#logoBadge {{
 QLabel#title {{ font-size: 13px; font-weight: 600; color: {TITLE_TEXT}; }}
 QLabel#badge {{ color: {ACCENT}; background: {ACCENT_SOFT}; border: 1px solid #dbeafe; border-radius: 8px; padding: 1px 8px; font-size: 10px; font-weight: 600; }}
 QLabel#orig {{
-    color: #475569;
+    color: #1e293b;
     background: #f8fafc;
-    border: 1px solid #eef2f7;
-    border-left: 3px solid {ACCENT_HI};
+    border: 1px solid #e2e8f0;
     border-radius: 8px;
     padding: 7px 10px;
-    font-size: 12px;
+    font-size: 13px;
+}}
+QToolButton#speakBtn {{
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 8px;
+    padding: 0px;
+}}
+QToolButton#speakBtn:hover {{
+    background: #dbeafe;
+    border-color: #93c5fd;
+}}
+QToolButton#speakBtn[playing="true"] {{
+    background: {ACCENT};
+    border: 1px solid {ACCENT};
+}}
+QToolButton#speakBtn[playing="true"]:hover {{
+    background: #1d4ed8;
+    border-color: #1d4ed8;
 }}
 QLabel#status {{ color: {MUTED}; font-size: 11px; }}
 QTextBrowser#answer {{ background: transparent; border: none; selection-background-color: #bfdbfe; selection-color: #0f172a; }}
@@ -142,6 +164,61 @@ def app_icon(size: int = 64) -> QIcon:
     painter.drawText(pixmap.rect(), Qt.AlignCenter, "译")
     painter.end()
     return QIcon(pixmap)
+
+
+def speaker_pixmap(state: str = "idle", size: int = 24, color: str | None = None) -> QPixmap:
+    """绘制清晰高对比度的矢量小喇叭 / 停止 / 加载图标（高 DPI 下同样锐利）。"""
+    scale = 2
+    px = size * scale
+    pixmap = QPixmap(px, px)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.scale(scale, scale)
+
+    if state == "playing":
+        fg = QColor(color or "#ffffff")
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(fg)
+        s = size
+        painter.drawRoundedRect(QRectF(s * 0.28, s * 0.28, s * 0.44, s * 0.44), 2.0, 2.0)
+    elif state == "loading":
+        fg = QColor(color or "#2563eb")
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(fg)
+        r = size * 0.085
+        cy = size * 0.5
+        for fx in (0.26, 0.50, 0.74):
+            painter.drawEllipse(QPointF(size * fx, cy), r, r)
+    else:
+        fg = QColor(color or "#2563eb")
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(fg)
+        s = size
+        body = QPolygonF(
+            [
+                QPointF(s * 0.14, s * 0.38),
+                QPointF(s * 0.32, s * 0.38),
+                QPointF(s * 0.54, s * 0.20),
+                QPointF(s * 0.54, s * 0.80),
+                QPointF(s * 0.32, s * 0.62),
+                QPointF(s * 0.14, s * 0.62),
+            ]
+        )
+        painter.drawPolygon(body)
+        pen = QPen(fg, max(1.6, s * 0.08), Qt.SolidLine, Qt.RoundCap)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+        painter.drawArc(QRectF(s * 0.46, s * 0.32, s * 0.26, s * 0.36), -45 * 16, 90 * 16)
+        painter.drawArc(QRectF(s * 0.50, s * 0.20, s * 0.38, s * 0.60), -48 * 16, 96 * 16)
+
+    painter.end()
+    pixmap.setDevicePixelRatio(scale)
+    return pixmap
+
+
+def speaker_icon(state: str = "idle", size: int = 18) -> QIcon:
+    return QIcon(speaker_pixmap(state=state, size=size))
 
 
 class Bubble(QWidget):
@@ -329,6 +406,7 @@ class PopupWindow(QWidget):
         self._model = str(cfg.get("model") or "deepseek-chat")
         self._stopped = False
         self._tts_state = "idle"
+        self._speaking_text = ""
         self._anchor: tuple[int, int] | None = None
 
         outer = QVBoxLayout(self)
@@ -396,8 +474,10 @@ class PopupWindow(QWidget):
         self.original.setMaximumHeight(64)
         self.original.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.speak_btn = QToolButton()
-        self.speak_btn.setText("🔊")
-        self.speak_btn.setFixedSize(30, 30)
+        self.speak_btn.setObjectName("speakBtn")
+        self.speak_btn.setIcon(speaker_icon("idle", 18))
+        self.speak_btn.setIconSize(QSize(18, 18))
+        self.speak_btn.setFixedSize(34, 34)
         self.speak_btn.setCursor(Qt.PointingHandCursor)
         self.speak_btn.setToolTip("朗读原文（自动识别韩文/英文，点击停止）")
         self.speak_btn.clicked.connect(self._toggle_speak)
@@ -413,7 +493,14 @@ class PopupWindow(QWidget):
 
         self.answer = QTextBrowser()
         self.answer.setObjectName("answer")
-        self.answer.setOpenExternalLinks(True)
+        self.answer.setOpenExternalLinks(False)
+        self.answer.setOpenLinks(False)
+        self.answer.anchorClicked.connect(self._on_anchor_clicked)
+        self.answer.document().addResource(
+            QTextDocument.ImageResource,
+            QUrl("dd://speaker.png"),
+            speaker_pixmap("idle", 14, color="#1d4ed8"),
+        )
         self.answer.setFrameShape(QFrame.NoFrame)
         self.answer.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.answer.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -657,14 +744,19 @@ class PopupWindow(QWidget):
 
     def set_tts_state(self, state: str, error: str = "") -> None:
         self._tts_state = state
+        playing = state == "playing"
+        self.speak_btn.setProperty("playing", "true" if playing else "false")
+        self.speak_btn.style().unpolish(self.speak_btn)
+        self.speak_btn.style().polish(self.speak_btn)
         if state == "loading":
-            self.speak_btn.setText("…")
+            self.speak_btn.setIcon(speaker_icon("loading", 18))
             self.speak_btn.setToolTip("正在合成语音，点击取消")
-        elif state == "playing":
-            self.speak_btn.setText("⏹")
+        elif playing:
+            self.speak_btn.setIcon(speaker_icon("playing", 18))
             self.speak_btn.setToolTip("正在朗读，点击停止")
         else:
-            self.speak_btn.setText("🔊")
+            self._speaking_text = ""
+            self.speak_btn.setIcon(speaker_icon("idle", 18))
             self.speak_btn.setToolTip("朗读原文（自动识别韩文/英文，点击停止）")
             if state == "error" and error:
                 self.status.setText(error[:42])
@@ -675,7 +767,25 @@ class PopupWindow(QWidget):
             return
         text = self.original.toolTip().strip()
         if text:
+            self._speaking_text = text
             self.speak_requested.emit(text)
+
+    def _on_anchor_clicked(self, url: QUrl) -> None:
+        scheme = url.scheme().lower()
+        if scheme == "tts":
+            params = parse_qs(url.query())
+            raw = (params.get("text") or [""])[0]
+            text = unquote(raw).strip()
+            if not text:
+                return
+            if self._tts_state in ("loading", "playing") and self._speaking_text == text:
+                self.stop_speak_requested.emit()
+                return
+            self._speaking_text = text
+            self.speak_requested.emit(text)
+            return
+        if scheme in ("http", "https"):
+            QDesktopServices.openUrl(url)
 
     def _close(self) -> None:
         self.stop_speak_requested.emit()
@@ -944,6 +1054,14 @@ class InputDialog(QDialog):
 
 
 def default_font() -> QFont:
-    font = QFont("PingFang SC" if plat.IS_MACOS else "Microsoft YaHei UI")
-    font.setPointSize(11 if plat.IS_MACOS else 9)
+    if plat.IS_MACOS:
+        QFont.insertSubstitutions("PingFang SC", ["Apple SD Gothic Neo", "Helvetica Neue"])
+        font = QFont("PingFang SC")
+        font.setPointSize(11)
+    else:
+        # Windows 下为微软雅黑注册现代韩文字体 Malgun Gothic 作为回退，避免回退到粗糙的旧版 Gulim
+        QFont.insertSubstitutions("Microsoft YaHei UI", ["Malgun Gothic", "Segoe UI"])
+        font = QFont("Microsoft YaHei UI")
+        font.setPointSize(9)
+    font.setStyleStrategy(QFont.PreferAntialias)
     return font

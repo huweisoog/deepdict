@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+from urllib.parse import quote
 
 _PLACEHOLDER = "\x00CODE{}\x00"
 
@@ -17,6 +18,52 @@ _LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
 _BOLD = re.compile(r"\*\*(?!\s)(.+?)(?<!\s)\*\*")
 _ITALIC = re.compile(r"(?<![*\w])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![*\w])")
+_EXAMPLE_LINE = re.compile(r"^(?:\*{1,2})?例句(?:\*{1,2})?\s*[：:]\s*(.+)$")
+_FOREIGN_CHAR = re.compile(r"[\uAC00-\uD7A3\u1100-\u11FF\u3130-\u318F\u3040-\u30FFA-Za-z]")
+_CJK_CHAR = re.compile(r"[\u4E00-\u9FFF]")
+
+
+def extract_example_speech(line_body: str) -> str:
+    """从「例句：...」行中提取待朗读的外语（韩语/英语/日语）例句部分。"""
+    match = _EXAMPLE_LINE.match((line_body or "").strip())
+    if not match:
+        return ""
+    rest = match.group(1).strip()
+    if not rest:
+        return ""
+
+    # 去掉开头的引号/反引号/Markdown 强调标记
+    # 优先取括号中文翻译之前的部分（例如：봄이 오면 꽃이 핍니다.（春天一到…））
+    candidate = rest
+    for sep in ("（", "(", "——", " — ", " - "):
+        idx = candidate.find(sep)
+        if idx > 0:
+            after = candidate[idx + len(sep):]
+            if sep in ("（", "(") or _CJK_CHAR.search(after):
+                candidate = candidate[:idx]
+                break
+
+    candidate = re.sub(r"[*`]+", "", candidate).strip()
+    candidate = candidate.strip("“”\"'‘’")
+    if len(candidate) < 2 or not _FOREIGN_CHAR.search(candidate):
+        return ""
+    return candidate
+
+
+def _tts_badge_html(text: str) -> str:
+    encoded = quote(text, safe="")
+    return (
+        f'&nbsp;<a class="tts" href="tts://speak?text={encoded}">'
+        '&nbsp;<img src="dd://speaker.png" width="12" height="12"/>&nbsp;朗读&nbsp;</a>'
+    )
+
+
+def _inline_with_tts(text: str) -> str:
+    rendered = _inline(text)
+    speech = extract_example_speech(text)
+    if speech:
+        rendered += _tts_badge_html(speech)
+    return rendered
 
 
 def _inline(text: str) -> str:
@@ -48,7 +95,7 @@ def render_markdown(text: str) -> str:
     def flush_paragraph() -> None:
         nonlocal paragraph
         if paragraph:
-            out.append("<p>" + "<br>".join(_inline(line) for line in paragraph) + "</p>")
+            out.append("<p>" + "<br>".join(_inline_with_tts(line) for line in paragraph) + "</p>")
             paragraph = []
 
     def flush_list() -> None:
@@ -106,7 +153,7 @@ def render_markdown(text: str) -> str:
                 flush_list()
                 out.append("<ul>")
                 list_kind = "ul"
-            out.append(f"<li>{_inline(bullet.group(1))}</li>")
+            out.append(f"<li>{_inline_with_tts(bullet.group(1))}</li>")
             continue
 
         ordered = _ORDERED.match(line)
@@ -116,7 +163,7 @@ def render_markdown(text: str) -> str:
                 flush_list()
                 out.append("<ol>")
                 list_kind = "ol"
-            out.append(f"<li>{_inline(ordered.group(2))}</li>")
+            out.append(f"<li>{_inline_with_tts(ordered.group(2))}</li>")
             continue
 
         flush_list()
@@ -129,17 +176,23 @@ def render_markdown(text: str) -> str:
     return "\n".join(out)
 
 
-def document_html(body: str, font_size: int = 13, color: str = "#1e293b", muted: str = "#64748b") -> str:
+def document_html(body: str, font_size: int = 14, color: str = "#1e293b", muted: str = "#64748b") -> str:
     return f"""<html><head><style>
-    body {{ color: {color}; font-size: {font_size}px; line-height: 158%; }}
-    p {{ margin: 0 0 8px 0; }}
-    h1, h2, h3, h4 {{ color: #0f172a; margin: 9px 0 4px 0; }}
+    body {{
+        font-family: "Microsoft YaHei UI", "Malgun Gothic", "Apple SD Gothic Neo", "PingFang SC", "Segoe UI", sans-serif;
+        color: {color};
+        font-size: {font_size}px;
+        line-height: 138%;
+    }}
+    p {{ margin: 0 0 7px 0; }}
+    h1, h2, h3, h4 {{ color: #0f172a; margin: 8px 0 4px 0; }}
     h3 {{ font-size: {font_size + 2}px; }}
-    ul, ol {{ margin: 2px 0 8px 18px; }}
-    li {{ margin: 2px 0; }}
+    ul, ol {{ margin: 2px 0 7px 18px; }}
+    li {{ margin: 3px 0; }}
     code {{ background-color: #eff6ff; color: #1d4ed8; padding: 1px 5px; border-radius: 4px; }}
     pre {{ background-color: #f8fafc; color: #0f172a; padding: 8px 10px; border: 1px solid #e2e8f0; }}
     blockquote {{ color: {muted}; border-left: 3px solid #3b82f6; padding-left: 9px; margin: 6px 0; }}
     a {{ color: #2563eb; text-decoration: none; }}
+    a.tts {{ background-color: #dbeafe; color: #1d4ed8; font-size: {max(11, font_size - 2)}px; font-weight: 600; text-decoration: none; }}
     hr {{ color: #e2e8f0; }}
     </style></head><body>{body}</body></html>"""

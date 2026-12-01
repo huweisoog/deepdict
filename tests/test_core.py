@@ -139,6 +139,23 @@ class MarkdownTests(unittest.TestCase):
         html = render_markdown("见 [文档](https://example.com)")
         self.assertIn('href="https://example.com"', html)
 
+    def test_example_sentence_gets_inline_tts_button(self):
+        md = "- **例句**：*봄이 오면 개나리꽃이 핍니다.*（春天一到，连翘花就会开。）"
+        html = render_markdown(md)
+        self.assertIn('href="tts://speak?text=', html)
+        self.assertIn("dd://speaker.png", html)
+        self.assertIn("朗读", html)
+        from deepdict.markdown_view import extract_example_speech
+
+        self.assertEqual(
+            extract_example_speech("**例句**：*봄이 오면 개나리꽃이 핍니다.*（春天一到，连翘花就会开。）"),
+            "봄이 오면 개나리꽃이 핍니다.",
+        )
+        self.assertEqual(
+            extract_example_speech("例句：Serendipity happens when you least expect it.（机缘巧合总在不经意间发生。）"),
+            "Serendipity happens when you least expect it.",
+        )
+
 
 class _SSEHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
